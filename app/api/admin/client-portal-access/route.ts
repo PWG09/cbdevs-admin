@@ -17,7 +17,7 @@ function json(body: unknown, status = 200) {
 
 /** Canonical Client Portal URL used for invitation redirects (must be in the Supabase Auth allowlist). */
 function portalUrl(): string | null {
-  const raw = process.env.CBDEVS_PORTAL_URL || "https://cbdevs-portal.vercel.app";
+  const raw = process.env.CBDEVS_PORTAL_URL || "https://portal.cbdevstudio.com";
   try {
     const url = new URL(raw);
     return url.protocol === "https:" ? url.origin : null;
