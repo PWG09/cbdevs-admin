@@ -3,6 +3,7 @@ import { requireQuoteUser } from "@/lib/quote-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const NVIDIA_API_URL = "https://integrate.api.nvidia.com/v1/chat/completions";
 const MODEL = process.env.NVIDIA_MODEL || "nvidia/nemotron-3-ultra-550b-a55b";
@@ -19,7 +20,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "Solicitud no válida." }, { status: 400 });
+    }
     const text = (v: unknown, n: number) =>
       typeof v === "string" ? v.trim().slice(0, n) : "";
 
@@ -79,7 +83,8 @@ export async function POST(req: NextRequest) {
         top_p: 0.9,
         max_tokens: 2200,
         stream: false
-      })
+      }),
+      signal: AbortSignal.timeout(55_000)
     });
 
     if (!response.ok) {
@@ -145,6 +150,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { error: "Configuración del servidor incompleta." },
         { status: 500 }
+      );
+    }
+
+    if (error?.name === "TimeoutError") {
+      return NextResponse.json(
+        { error: "La IA tardó demasiado en responder. Intenta de nuevo." },
+        { status: 504 }
       );
     }
 

@@ -64,7 +64,7 @@ const asStringArray = (value: unknown): string[] => {
   return [];
 };
 
-const normalizeQuote = (raw: unknown): Quote => {
+const normalizeQuote = (raw: unknown, requestedCurrency: string): Quote => {
   const data = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
 
   const breakdown = Array.isArray(data.breakdown)
@@ -84,7 +84,8 @@ const normalizeQuote = (raw: unknown): Quote => {
     recommendedPrice: asNumber(data.recommendedPrice ?? data.price),
     minimumPrice: asNumber(data.minimumPrice ?? data.minPrice),
     maximumPrice: asNumber(data.maximumPrice ?? data.maxPrice),
-    currency: asString(data.currency, "MXN").toUpperCase(),
+    // The AI sometimes answers "MXN (pesos)" or "$", which would crash the price formatting.
+    currency: /^[A-Z]{3}$/.test(asString(data.currency)) ? asString(data.currency) : requestedCurrency,
     monthlyMaintenance: asNumber(data.monthlyMaintenance ?? data.maintenance),
     timelineWeeks: asNumber(data.timelineWeeks ?? data.weeks),
     complexity: asString(data.complexity, "Media"),
@@ -99,12 +100,12 @@ const normalizeQuote = (raw: unknown): Quote => {
 };
 
 const money = (n: number, c: string) => new Intl.NumberFormat("es-MX", {
-  style: "currency", currency: c || "MXN", maximumFractionDigits: 0
-}).format(Number(n) || 0);
+  style: "currency", currency: c, maximumFractionDigits: 0
+}).format(n);
 
 export default function QuoteAIClient() {
   const formRef = useRef({ ...blank });
-  const [, forceFormReset] = useState(0);
+  const [formKey, setFormKey] = useState(0); // changing it clears the fields on screen
   const [quote, setQuote] = useState<Quote | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -147,7 +148,7 @@ export default function QuoteAIClient() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "No se pudo generar la cotización.");
-      setQuote(normalizeQuote(data.quote));
+      setQuote(normalizeQuote(data.quote, formRef.current.currency));
     } catch (e: any) {
       setError(e?.message || "Ocurrió un error.");
     } finally { setLoading(false); }
@@ -155,7 +156,11 @@ export default function QuoteAIClient() {
 
   async function copy() {
     if (!quoteText) return;
-    await navigator.clipboard.writeText(quoteText);
+    try {
+      await navigator.clipboard.writeText(quoteText);
+    } catch {
+      return setError("No se pudo copiar. Selecciona el texto y cópialo manualmente.");
+    }
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
   }
@@ -168,7 +173,7 @@ export default function QuoteAIClient() {
           <h1 className="mt-1 flex items-center gap-3 text-3xl font-bold">Cotizador IA <Sparkles size={23} className="text-cb-amber" /></h1>
           <p className="mt-1 text-sm text-cb-muted">Convierte la información de un prospecto en precio, alcance, mantenimiento y tiempo estimado.</p>
         </div>
-        <button className="btn-ghost" onClick={() => { formRef.current = { ...blank }; forceFormReset(x => x + 1); setQuote(null); setError(""); }}><RefreshCw size={15}/> Nueva cotización</button>
+        <button className="btn-ghost" onClick={() => { formRef.current = { ...blank }; setFormKey(x => x + 1); setQuote(null); setError(""); }}><RefreshCw size={15}/> Nueva cotización</button>
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[1.05fr_.95fr]">
@@ -178,7 +183,7 @@ export default function QuoteAIClient() {
             <div><div className="font-semibold">Información del negocio</div><div className="text-xs text-slate-500">Completa lo que el prospecto pidió.</div></div>
           </div>
 
-          <div className="grid gap-4">
+          <div className="grid gap-4" key={formKey}>
             <div className="grid gap-4 md:grid-cols-2">
               <Field formRef={formRef} label="Tipo de negocio" k="businessType" placeholder="Restaurante, taller, clínica..." required />
               <label className="block"><span className="mb-1.5 block text-xs font-medium text-slate-300">Moneda</span>
