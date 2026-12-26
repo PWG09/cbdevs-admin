@@ -59,3 +59,34 @@ export function formatTotals(totals: Totals, format: (amount: number, currency: 
   if (!entries.length) return format(0, "MXN");
   return entries.map(([currency, amount]) => format(amount, currency)).join(" · ");
 }
+
+export interface MonthValue { month: string; amount: number; projects: number }
+
+/**
+ * Agreed project value per start month: the latest `limit` months with projects, oldest first.
+ * Uses one currency (the most used one) because amounts in different currencies cannot be added up.
+ * Months are read from the stored `YYYY-MM-DD` text, so time zones never move a project to another month.
+ */
+export function valueByMonth(projects: { startDate: string; currency: string; amount: number }[], limit = 6): { currency: string; months: MonthValue[] } {
+  const dated = projects.filter((p) => /^\d{4}-\d{2}/.test(p.startDate));
+  const uses: Totals = {};
+  for (const p of dated) add(uses, p.currency, 1);
+  const currency = Object.entries(uses).sort(([a, x], [b, y]) => y - x || a.localeCompare(b))[0]?.[0] ?? "MXN";
+
+  const months = new Map<string, MonthValue>();
+  for (const p of dated) {
+    if (p.currency !== currency) continue;
+    const month = p.startDate.slice(0, 7);
+    const entry = months.get(month) ?? { month, amount: 0, projects: 0 };
+    months.set(month, { month, amount: round(entry.amount + p.amount), projects: entry.projects + 1 });
+  }
+  return { currency, months: [...months.values()].sort((a, b) => a.month.localeCompare(b.month)).slice(-limit) };
+}
+
+/** Open work with a delivery date, soonest first. Finished and cancelled projects are left out. */
+export function upcomingDeliveries<T extends { deliveryStatus: string; estimatedDelivery: string }>(projects: T[], limit = 4): T[] {
+  return projects
+    .filter((p) => p.estimatedDelivery && ["Cotizado", "En desarrollo", "En revisión"].includes(p.deliveryStatus))
+    .sort((a, b) => a.estimatedDelivery.localeCompare(b.estimatedDelivery))
+    .slice(0, limit);
+}

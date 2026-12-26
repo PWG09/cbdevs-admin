@@ -1,8 +1,177 @@
 "use client";
-import Link from "next/link";import {useEffect,useMemo,useState} from "react";import {isOverdue,OPEN_STATUSES,type LeadStatus} from "@/lib/leads";import {getSupabaseClient,getCurrentOrganization} from "@/lib/supabase/client";import type {Project} from "@/lib/types";import {dashboardMoney,formatTotals,type MetricPayment} from "@/lib/dashboard-metrics";import {AlertTriangle,ArrowUpRight,CalendarClock,CircleDollarSign,FolderKanban,Inbox,Wrench} from "lucide-react";import {ResponsiveContainer,LineChart,Line,XAxis,YAxis,Tooltip,CartesianGrid,Legend} from "recharts";
-const money=(n:number,c:string)=>new Intl.NumberFormat("es-MX",{style:"currency",currency:c}).format(n);
-export default function DashboardClient(){const [projects,setProjects]=useState<Project[]>([]),[payments,setPayments]=useState<MetricPayment[]>([]),[paymentsOk,setPaymentsOk]=useState(false),[live,setLive]=useState(false),[leadStats,setLeadStats]=useState<{fresh:number;open:number;overdue:number;won:number}|null>(null);useEffect(()=>{let ok=true;(async()=>{try{const org=await getCurrentOrganization("admin");const {data,error}=await getSupabaseClient().from("cbdevs_projects").select("*").eq("organization_id",org);void (async()=>{const {data:payRows,error:payError}=await getSupabaseClient().from("cbdevs_payments").select("project_id,amount,currency,status").eq("organization_id",org).eq("status","paid").limit(5000);if(!ok)return;if(payError){setPaymentsOk(false);return}setPayments(((payRows||[]) as {project_id:string|null;amount:number|string;currency:string;status:string}[]).map(r=>({projectId:r.project_id,amount:Number(r.amount||0),currency:r.currency,status:r.status})));setPaymentsOk(true)})();void (async()=>{const {data:leadRows,error:leadError}=await getSupabaseClient().from("cbdevs_inquiries").select("status,next_follow_up_at").eq("organization_id",org).in("status",[...OPEN_STATUSES,"won"]);if(!ok||leadError)return;const rows=(leadRows||[]) as {status:LeadStatus;next_follow_up_at:string|null}[];setLeadStats({fresh:rows.filter(r=>r.status==="new").length,open:rows.filter(r=>OPEN_STATUSES.includes(r.status)).length,overdue:rows.filter(r=>isOverdue(r)).length,won:rows.filter(r=>r.status==="won").length})})();if(error)throw error;if(ok){setProjects((data||[]).map((r:any)=>({id:r.id,name:r.name,client:r.client_name,serviceType:r.service_type,deliveryStatus:r.delivery_status,paymentStatus:r.payment_status,currency:r.currency,amount:Number(r.amount||0),initialPayment:Number(r.initial_payment||0),monthlyMaintenance:Number(r.monthly_maintenance||0),startDate:r.start_date||"",estimatedDelivery:r.estimated_delivery||"",responsibleIds:r.responsible_user_ids||[],notes:r.notes||""} as Project)));setLive(true)}}catch{if(ok)setLive(false)}})();return()=>{ok=false}},[]);
-const active=projects.filter(p=>["En desarrollo","En revisión"].includes(p.deliveryStatus)).length,maintenance=projects.filter(p=>p.deliveryStatus==="En mantenimiento").length,money_=dashboardMoney(projects.map(p=>({id:p.id,deliveryStatus:p.deliveryStatus,currency:p.currency||"MXN",amount:p.amount})),payments);
-const chart=useMemo(()=>{const map=new Map<string,{month:string;amount:number;projects:number}>();projects.forEach(p=>{if(!p.startDate)return;const d=new Date(p.startDate);if(Number.isNaN(d.getTime()))return;const month=d.toLocaleDateString("es-MX",{month:"short"});const x=map.get(month)||{month,amount:0,projects:0};x.amount+=p.amount;x.projects++;map.set(month,x)});return [...map.values()].slice(-6)},[projects]);const upcoming=[...projects].filter(p=>p.estimatedDelivery).sort((a,b)=>a.estimatedDelivery.localeCompare(b.estimatedDelivery)).slice(0,4);
-const cards=[{label:"Proyectos activos",value:active,icon:FolderKanban,note:live?"Supabase live":"Sin conexión"},{label:"En mantenimiento",value:maintenance,icon:Wrench,note:"Clientes recurrentes"},{label:"Ingresos registrados",value:paymentsOk?formatTotals(money_.revenue,money):"—",icon:CircleDollarSign,note:paymentsOk?"Pagos confirmados":"No se pudieron cargar los pagos"},{label:"Pagos pendientes",value:paymentsOk?formatTotals(money_.receivable,money):"—",icon:AlertTriangle,note:"Por cobrar en proyectos activos"}];
-return <div className="mx-auto max-w-[1500px] space-y-6"><div><div className="mono-label">OVERVIEW / CBDEVS</div><h1 className="mt-1 text-3xl font-bold">Dashboard</h1><p className="mt-1 text-sm text-cb-muted">Estado operativo de CBDEVS en una sola vista.</p></div><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{cards.map(c=>{const I=c.icon;return <div key={c.label} className="panel p-5"><div className="flex items-start justify-between"><div className="rounded-xl bg-cb-panel2 p-2.5 text-cb-amber"><I size={19}/></div><ArrowUpRight size={16} className="text-slate-700"/></div><div className="mt-5 text-2xl font-bold">{c.value}</div><div className="mt-1 text-sm text-slate-300">{c.label}</div><div className="mt-3 font-mono text-[10px] uppercase tracking-wider text-slate-600">{c.note}</div></div>})}</div>{leadStats&&<section className="panel flex flex-col gap-4 p-5 md:flex-row md:items-center"><div className="flex items-center gap-3"><div className="rounded-xl bg-cb-panel2 p-2.5 text-cb-amber"><Inbox size={19}/></div><div><div className="mono-label">SALES / LEADS</div><h2 className="mt-0.5 text-lg font-semibold">Leads del sitio web</h2></div></div><dl className="grid flex-1 grid-cols-2 gap-4 sm:grid-cols-4 md:px-6">{[["Nuevos",leadStats.fresh,leadStats.fresh?"text-cb-amber":"text-slate-300"],["Abiertos",leadStats.open,"text-slate-200"],["Seguimientos vencidos",leadStats.overdue,leadStats.overdue?"text-red-300":"text-slate-300"],["Ganados",leadStats.won,"text-emerald-300"]].map(([label,value,tone])=><div key={label as string}><dt className="text-xs text-slate-500">{label}</dt><dd className={`text-xl font-bold ${tone}`}>{value}</dd></div>)}</dl><Link href="/leads" className="btn-ghost">Ver leads</Link></section>}<div className="grid gap-6 xl:grid-cols-[1.5fr_1fr]"><section className="panel p-5"><div className="mb-5"><div className="mono-label">PROJECT VALUE</div><h2 className="mt-1 text-lg font-semibold">Valor por mes de inicio</h2></div><div className="h-72">{chart.length?<ResponsiveContainer width="100%" height="100%"><LineChart data={chart}><CartesianGrid stroke="#203139" strokeDasharray="3 3"/><XAxis dataKey="month" stroke="#64748b"/><YAxis stroke="#64748b"/><Tooltip/><Legend/><Line type="monotone" dataKey="amount" name="Valor" stroke="#f2a950" strokeWidth={2} dot={false}/><Line type="monotone" dataKey="projects" name="Proyectos" stroke="#2dd4bf" strokeWidth={2} dot={false}/></LineChart></ResponsiveContainer>:<div className="grid h-full place-items-center text-sm text-slate-500">No hay proyectos para graficar.</div>}</div></section><section className="panel p-5"><div className="mb-5"><div className="mono-label">NEXT ACTIONS</div><h2 className="mt-1 text-lg font-semibold">Próximas entregas</h2></div><div className="space-y-3">{upcoming.map(p=><div key={p.id} className="rounded-xl border border-cb-line bg-cb-bg p-3"><div className="flex justify-between gap-3"><div><b>{p.name}</b><div className="mt-1 text-xs text-cb-muted">{p.client}</div></div><span className="text-xs text-cb-amber">{p.estimatedDelivery}</span></div></div>)}{!upcoming.length&&<p className="text-sm text-slate-500">No hay entregas programadas.</p>}</div><div className="mt-5 rounded-xl border border-cb-line bg-cb-panel2 p-3 text-xs text-slate-400"><CalendarClock size={15} className="mb-2 text-cb-teal"/>Revisa mantenimientos próximos y proyectos sin actividad reciente.</div></section></div></div>}
+
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, CalendarClock, CircleDollarSign, FolderKanban, Inbox, Wrench } from "lucide-react";
+import { listProjects, type AdminProject } from "@/lib/data/projects";
+import { db, getWorkspace } from "@/lib/data/workspace";
+import { dashboardMoney, formatTotals, upcomingDeliveries, valueByMonth, type MetricPayment } from "@/lib/dashboard-metrics";
+import { formatDate, formatMoney, relativeDays } from "@/lib/format";
+import { isOverdue, OPEN_STATUSES, type LeadStatus } from "@/lib/leads";
+
+type LeadStats = { fresh: number; open: number; overdue: number; won: number };
+
+async function loadPayments(): Promise<MetricPayment[]> {
+  const { organizationId } = await getWorkspace();
+  const { data, error } = await db().from("cbdevs_payments").select("project_id, amount, currency, status")
+    .eq("organization_id", organizationId).eq("status", "paid").limit(5000);
+  if (error) throw error;
+  return data.map((r) => ({ projectId: r.project_id, amount: Number(r.amount || 0), currency: r.currency, status: r.status }));
+}
+
+async function loadLeadStats(): Promise<LeadStats> {
+  const { organizationId } = await getWorkspace();
+  const { data, error } = await db().from("cbdevs_inquiries").select("status, next_follow_up_at")
+    .eq("organization_id", organizationId).in("status", [...OPEN_STATUSES, "won"]);
+  if (error) throw error;
+  const leads = data as { status: LeadStatus; next_follow_up_at: string | null }[];
+  const count = (test: (lead: (typeof leads)[number]) => boolean) => leads.filter(test).length;
+  return {
+    fresh: count((l) => l.status === "new"),
+    open: count((l) => OPEN_STATUSES.includes(l.status)),
+    overdue: count((l) => isOverdue(l)),
+    won: count((l) => l.status === "won"),
+  };
+}
+
+const monthLabel = (month: string) =>
+  new Intl.DateTimeFormat("es-MX", { month: "short", year: "2-digit", timeZone: "UTC" }).format(new Date(`${month}-15T00:00:00Z`));
+
+export default function DashboardClient() {
+  // undefined = loading, null = could not be loaded
+  const [projects, setProjects] = useState<AdminProject[] | null>();
+  const [payments, setPayments] = useState<MetricPayment[] | null>();
+  const [leads, setLeads] = useState<LeadStats | null>();
+
+  useEffect(() => {
+    let active = true;
+    const load = <T,>(request: Promise<T>, set: (value: T | null) => void) => {
+      request.then((value) => active && set(value)).catch((error) => {
+        console.error("[DASHBOARD_LOAD_FAILED]", error);
+        if (active) set(null);
+      });
+    };
+    load(listProjects(), setProjects);
+    load(loadPayments(), setPayments);
+    load(loadLeadStats(), setLeads);
+    return () => { active = false; };
+  }, []);
+
+  const money = useMemo(() => (projects && payments ? dashboardMoney(projects, payments) : null), [projects, payments]);
+  const chart = useMemo(() => valueByMonth(projects ?? []), [projects]);
+  const upcoming = useMemo(() => upcomingDeliveries(projects ?? []), [projects]);
+  const highest = Math.max(1, ...chart.months.map((m) => m.amount));
+
+  const count = (...statuses: string[]) => projects?.filter((p) => statuses.includes(p.deliveryStatus)).length ?? "—";
+  const failed = projects === null || payments === null;
+  const cards = [
+    { label: "Proyectos activos", value: count("En desarrollo", "En revisión"), icon: FolderKanban, note: "En desarrollo o revisión" },
+    { label: "En mantenimiento", value: count("En mantenimiento"), icon: Wrench, note: "Clientes recurrentes" },
+    { label: "Ingresos registrados", value: money ? formatTotals(money.revenue, formatMoney) : "—", icon: CircleDollarSign, note: "Pagos confirmados" },
+    { label: "Pagos pendientes", value: money ? formatTotals(money.receivable, formatMoney) : "—", icon: AlertTriangle, note: "Por cobrar en proyectos activos" },
+  ];
+
+  return (
+    <div className="mx-auto max-w-[1500px] space-y-6">
+      <div>
+        <div className="mono-label">OVERVIEW / CBDEVS</div>
+        <h1 className="mt-1 text-3xl font-bold">Dashboard</h1>
+        <p className="mt-1 text-sm text-cb-muted">Estado operativo de CBDEVS en una sola vista.</p>
+      </div>
+
+      {failed && (
+        <div role="alert" className="rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-300">
+          No se pudieron cargar todos los datos. Revisa tu conexión y recarga la página.
+        </div>
+      )}
+
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {cards.map(({ label, value, icon: Icon, note }) => (
+          <div key={label} className="panel p-5">
+            <div className="w-fit rounded-xl bg-cb-panel2 p-2.5 text-cb-amber"><Icon size={19} /></div>
+            <div className="mt-5 text-2xl font-bold">{value}</div>
+            <div className="mt-1 text-sm text-slate-300">{label}</div>
+            <div className="mt-3 font-mono text-[10px] uppercase tracking-wider text-slate-400">{note}</div>
+          </div>
+        ))}
+      </div>
+
+      {leads && (
+        <section className="panel flex flex-col gap-4 p-5 md:flex-row md:items-center">
+          <div className="flex items-center gap-3">
+            <div className="rounded-xl bg-cb-panel2 p-2.5 text-cb-amber"><Inbox size={19} /></div>
+            <div>
+              <div className="mono-label">SALES / LEADS</div>
+              <h2 className="mt-0.5 text-lg font-semibold">Leads del sitio web</h2>
+            </div>
+          </div>
+          <dl className="grid flex-1 grid-cols-2 gap-4 sm:grid-cols-4 md:px-6">
+            {([
+              ["Nuevos", leads.fresh, leads.fresh ? "text-cb-amber" : "text-slate-300"],
+              ["Abiertos", leads.open, "text-slate-200"],
+              ["Seguimientos vencidos", leads.overdue, leads.overdue ? "text-red-300" : "text-slate-300"],
+              ["Ganados", leads.won, "text-emerald-300"],
+            ] as const).map(([label, value, color]) => (
+              <div key={label}>
+                <dt className="text-xs text-slate-400">{label}</dt>
+                <dd className={`mt-0.5 text-xl font-bold ${color}`}>{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <Link href="/leads" className="btn-ghost">Ver leads</Link>
+        </section>
+      )}
+
+      <div className="grid gap-6 xl:grid-cols-[1.5fr_1fr]">
+        <section className="panel p-5">
+          <div className="mono-label">PROJECT VALUE</div>
+          <h2 className="mt-1 text-lg font-semibold">Valor por mes de inicio ({chart.currency})</h2>
+          {chart.months.length ? (
+            <ul className="mt-5 flex h-64 gap-3">
+              {chart.months.map((m) => (
+                <li key={m.month} className="flex min-w-0 flex-1 flex-col items-center text-center">
+                  <div className="flex w-full flex-1 flex-col items-center justify-end">
+                    <span className="text-[11px] text-slate-300">
+                      {new Intl.NumberFormat("es-MX", { notation: "compact", maximumFractionDigits: 1 }).format(m.amount)}
+                    </span>
+                    <div
+                      className="mt-1 w-full max-w-16 rounded-t-md bg-cb-amber"
+                      style={{ height: `${Math.max(1, (m.amount / highest) * 80)}%` }}
+                      title={`${formatMoney(m.amount, chart.currency)} · ${m.projects} proyecto(s)`}
+                    />
+                  </div>
+                  <span className="mt-2 text-xs text-slate-300">{monthLabel(m.month)}</span>
+                  <span className="text-[11px] text-slate-400">{m.projects} proy.</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="grid h-64 place-items-center text-sm text-slate-400">
+              {projects === undefined ? "Cargando…" : "No hay proyectos para graficar."}
+            </div>
+          )}
+        </section>
+
+        <section className="panel p-5">
+          <div className="mono-label">NEXT ACTIONS</div>
+          <h2 className="mt-1 text-lg font-semibold">Próximas entregas</h2>
+          <div className="mt-5 space-y-3">
+            {upcoming.map((p) => (
+              <Link key={p.id} href={`/projects/${p.id}`} className="flex justify-between gap-3 rounded-xl border border-cb-line bg-cb-bg p-3 hover:border-slate-500">
+                <span className="min-w-0"><b>{p.name}</b><span className="mt-1 block text-xs text-cb-muted">{p.clientName}</span></span>
+                <span className="shrink-0 text-right text-xs text-cb-amber">
+                  {formatDate(p.estimatedDelivery)}<span className="mt-1 block text-slate-400">{relativeDays(p.estimatedDelivery)}</span>
+                </span>
+              </Link>
+            ))}
+            {projects && !upcoming.length && <p className="text-sm text-slate-400">No hay entregas programadas.</p>}
+          </div>
+          <div className="mt-5 rounded-xl border border-cb-line bg-cb-panel2 p-3 text-xs text-slate-300">
+            <CalendarClock size={15} className="mb-2 text-cb-teal" />
+            Revisa mantenimientos próximos y proyectos sin actividad reciente.
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
